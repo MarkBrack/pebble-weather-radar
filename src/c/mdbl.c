@@ -17,6 +17,9 @@
 #define FRAME_INTERVAL_MS 1000
 #define LATEST_FRAME_PAUSE_MS 3000
 #define MANUAL_RESUME_MS 3000
+#define TOUCH_HOLD_MS 1000
+#define TOUCH_MOVE_TOLERANCE 12
+#define BACKLIGHT_NOTICE_MS 1800
 
 typedef struct {
 	uint8_t *data;
@@ -35,6 +38,8 @@ static Window *s_window;
 static Layer *s_layer;
 static AppTimer *s_refresh_timer;
 static AppTimer *s_animation_timer;
+static AppTimer *s_touch_hold_timer;
+static AppTimer *s_backlight_notice_timer;
 static uint8_t *s_arena;
 static uint32_t s_arena_capacity;
 static uint32_t s_arena_used;
@@ -47,8 +52,20 @@ static bool s_background_ready;
 static bool s_ignore_chunks;
 static bool s_no_rain;
 static bool s_loading_radar;
+static bool s_backlight_locked;
+static bool s_touch_active;
+static GPoint s_touch_start;
+static uint8_t s_loading_tip;
+static bool s_has_selected_loading_tip;
 static RLEReceive s_receive;
 static char s_status[64] = "Waiting for phone...";
+static char s_backlight_notice[32];
+
+static const char *const s_loading_tips[] = {
+	"Tip: Hold the screen to keep the backlight on",
+	"Tip: Press Select to switch Standard/Wide view",
+	"Tip: Use Up/Down to browse radar history"
+};
 
 static void schedule_animation(uint32_t delay_ms);
 
@@ -195,6 +212,31 @@ static void draw_map_message(GContext *ctx, const char *message)
 		GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
 }
 
+static void draw_loading_message(GContext *ctx, const char *message)
+{
+	GRect message_box = GRect(10, 54, FRAME_WIDTH - 20, 120);
+	graphics_context_set_fill_color(ctx, GColorWhite);
+	graphics_fill_rect(ctx, message_box, 3, GCornersAll);
+	graphics_context_set_stroke_color(ctx, GColorBlack);
+	graphics_draw_round_rect(ctx, message_box, 3);
+	graphics_context_set_text_color(ctx, GColorBlack);
+	graphics_draw_text(
+		ctx, message, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+		GRect(16, 60, FRAME_WIDTH - 32, 42),
+		GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+	graphics_draw_text(
+		ctx, s_loading_tips[s_loading_tip], fonts_get_system_font(FONT_KEY_GOTHIC_18),
+		GRect(16, 103, FRAME_WIDTH - 32, 65),
+		GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+}
+
+static void draw_backlight_notice(GContext *ctx)
+{
+	if (s_backlight_notice[0]) {
+		draw_map_message(ctx, s_backlight_notice);
+	}
+}
+
 static void draw_location_crosshair(GContext *ctx)
 {
 	const int16_t center_x = FRAME_WIDTH / 2;
@@ -211,11 +253,8 @@ static void layer_update(Layer *layer, GContext *ctx)
 	graphics_fill_rect(ctx, layer_get_bounds(layer), 0, GCornerNone);
 
 	if (!s_background_ready) {
-		graphics_context_set_text_color(ctx, GColorBlack);
-		graphics_draw_text(
-			ctx, s_status, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-			GRect(8, 70, FRAME_WIDTH - 16, 88),
-			GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+		draw_loading_message(ctx, s_status);
+		draw_backlight_notice(ctx);
 		return;
 	}
 
@@ -252,11 +291,12 @@ static void layer_update(Layer *layer, GContext *ctx)
 		}
 	}
 	if (s_loading_radar) {
-		draw_map_message(ctx, "Getting radar data...");
+		draw_loading_message(ctx, "Getting radar data...");
 	}
 	else if (s_no_rain) {
 		draw_map_message(ctx, "No rain in your area");
 	}
+	draw_backlight_notice(ctx);
 }
 
 static uint32_t tuple_uint(DictionaryIterator *iterator, uint32_t key, uint32_t fallback)
@@ -384,6 +424,12 @@ static void inbox_received(DictionaryIterator *iterator, void *context)
 static void request_refresh(void)
 {
 	DictionaryIterator *iterator;
+	if (s_has_selected_loading_tip) {
+		s_loading_tip = (s_loading_tip + 1) % ARRAY_LENGTH(s_loading_tips);
+	}
+	else {
+		s_has_selected_loading_tip = true;
+	}
 	if (app_message_outbox_begin(&iterator) != APP_MSG_OK) {
 		set_status("Phone unavailable");
 		return;
@@ -397,6 +443,7 @@ static void request_refresh(void)
 		set_status("Send failed");
 	}
 	else {
+		s_loading_radar = true;
 		set_status("Requesting radar...");
 	}
 }
@@ -475,6 +522,71 @@ static void select_click(ClickRecognizerRef recognizer, void *context)
 	request_refresh();
 }
 
+static void backlight_notice_timer_callback(void *context)
+{
+	(void)context;
+	s_backlight_notice_timer = NULL;
+	s_backlight_notice[0] = '\0';
+	layer_mark_dirty(s_layer);
+}
+
+static void touch_hold_timer_callback(void *context)
+{
+	(void)context;
+	s_touch_hold_timer = NULL;
+	if (!s_touch_active) {
+		return;
+	}
+
+	s_touch_active = false;
+	s_backlight_locked = !s_backlight_locked;
+	light_enable(s_backlight_locked);
+	vibes_short_pulse();
+	strncpy(
+		s_backlight_notice,
+		s_backlight_locked ? "Backlight locked on" : "Backlight automatic",
+		sizeof(s_backlight_notice) - 1);
+	s_backlight_notice[sizeof(s_backlight_notice) - 1] = '\0';
+	if (s_backlight_notice_timer) {
+		app_timer_cancel(s_backlight_notice_timer);
+	}
+	s_backlight_notice_timer = app_timer_register(
+		BACKLIGHT_NOTICE_MS, backlight_notice_timer_callback, NULL);
+	layer_mark_dirty(s_layer);
+}
+
+static void cancel_touch_hold(void)
+{
+	s_touch_active = false;
+	if (s_touch_hold_timer) {
+		app_timer_cancel(s_touch_hold_timer);
+		s_touch_hold_timer = NULL;
+	}
+}
+
+static void touch_handler(const TouchEvent *event, void *context)
+{
+	(void)context;
+	if (event->type == TouchEvent_Touchdown) {
+		cancel_touch_hold();
+		s_touch_active = true;
+		s_touch_start = GPoint(event->x, event->y);
+		s_touch_hold_timer = app_timer_register(
+			TOUCH_HOLD_MS, touch_hold_timer_callback, NULL);
+	}
+	else if (event->type == TouchEvent_PositionUpdate && s_touch_active) {
+		int16_t dx = event->x - s_touch_start.x;
+		int16_t dy = event->y - s_touch_start.y;
+		if (dx > TOUCH_MOVE_TOLERANCE || dx < -TOUCH_MOVE_TOLERANCE ||
+			dy > TOUCH_MOVE_TOLERANCE || dy < -TOUCH_MOVE_TOLERANCE) {
+			cancel_touch_hold();
+		}
+	}
+	else if (event->type == TouchEvent_Liftoff) {
+		cancel_touch_hold();
+	}
+}
+
 static void click_config_provider(void *context)
 {
 	(void)context;
@@ -489,11 +601,13 @@ static void init(void)
 	reset_batch();
 
 	s_window = window_create();
+	window_set_touch_bridge_disabled(s_window, true);
 	s_layer = layer_create(GRect(0, 0, FRAME_WIDTH, FRAME_HEIGHT));
 	layer_set_update_proc(s_layer, layer_update);
 	layer_add_child(window_get_root_layer(s_window), s_layer);
 	window_set_click_config_provider(s_window, click_config_provider);
 	window_stack_push(s_window, true);
+	touch_service_subscribe(touch_handler, NULL);
 
 	app_message_register_inbox_received(inbox_received);
 	app_message_open(512, 128);
@@ -509,6 +623,12 @@ static void deinit(void)
 	if (s_animation_timer) {
 		app_timer_cancel(s_animation_timer);
 	}
+	cancel_touch_hold();
+	if (s_backlight_notice_timer) {
+		app_timer_cancel(s_backlight_notice_timer);
+	}
+	light_enable(false);
+	touch_service_unsubscribe();
 	app_message_deregister_callbacks();
 	layer_destroy(s_layer);
 	window_destroy(s_window);

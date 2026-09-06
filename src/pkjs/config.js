@@ -48,6 +48,23 @@ module.exports = [
     ]
   },
   {
+    type: 'section',
+    items: [
+      {
+        type: 'heading',
+        defaultValue: 'Controls'
+      },
+      {
+        type: 'text',
+        defaultValue: '<b>Up / Down:</b> Browse radar history.<br>' +
+          '<b>Select:</b> Switch between Standard and Wide view.<br>' +
+          '<b>Hold screen:</b> Lock or release the backlight.<br>' +
+          '<b>Back:</b> Exit and restore automatic backlight control.<br><br>' +
+          'Keeping the backlight on uses significantly more battery.'
+      }
+    ]
+  },
+  {
     type: 'submit',
     defaultValue: 'Save Settings'
   }

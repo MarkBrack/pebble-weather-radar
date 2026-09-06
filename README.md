@@ -16,6 +16,17 @@ A rain radar app for the **Pebble Time 2 (Emery)** smartwatch. It displays a liv
 - **Two crop modes** — Wide (zoom  out) and Standard (zoomed in), toggled with Select
 - **Frame position indicator** — ordered oldest-to-newest from left to right
 - **Frame age** — shows the selected radar image's age in minutes
+- **Backlight lock** — hold the screen for one second to keep the backlight on; hold again to return to automatic control
+- **Loading tips** — rotating control hints are shown while radar data loads
+
+## Controls
+
+- **Up / Down:** Browse radar history
+- **Select:** Switch between Standard and Wide view
+- **Hold screen:** Lock or release the backlight
+- **Back:** Exit and restore automatic backlight control
+
+Keeping the backlight locked on uses significantly more battery.
 
 ## Target Hardware
 
@@ -94,6 +105,51 @@ From a WSL shell, the equivalent commands are:
 cd /mnt/d/Personal/pebble/rain-radar
 pebble build
 pebble install --emulator emery --logs
+```
+
+## Publishing to RePebble
+
+The current Pebble CLI can publish a release directly to the existing RePebble
+listing. It identifies Rain Radar by the UUID in `package.json`, so do not change
+that UUID between releases.
+
+First, update the version in both `package.json` and `package-lock.json`, then
+test and build the release:
+
+```bash
+npm version 4.4.0 --no-git-tag-version
+npm test
+pebble build
+```
+
+Authenticate once using the same provider as the RePebble Developer Dashboard,
+and verify the saved identity before publishing:
+
+```bash
+pebble login
+pebble login --status
+```
+
+Publish the release with its store changelog:
+
+```bash
+pebble publish \
+  --no-gif-all-platforms \
+  --release-notes "Describe the changes in this release." \
+  --is-published \
+  --non-interactive
+```
+
+`--no-gif-all-platforms` avoids generating replacement media for an existing
+listing. `--is-published` makes the new release public immediately; omit it when
+preparing a draft. After publishing, verify the version and release notes in the
+[RePebble Developer Dashboard](https://appstore-api.repebble.com/dashboard) and
+on the [Rain Radar store page](https://apps.repebble.com/f8d809ec478d4dd9a8af1450).
+
+To install the same build on a physical watch before or after publishing:
+
+```bash
+pebble install --phone PHONE_IP build/pebble-weather-radar.pbw
 ```
 
 ## Project Structure
