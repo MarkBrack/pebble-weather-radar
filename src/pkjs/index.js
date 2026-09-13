@@ -13,6 +13,7 @@ var MAX_RADAR_FRAMES = 5;
 var FRAME_PIXELS = renderer.DISPLAY_WIDTH * renderer.DISPLAY_HEIGHT;
 var MAX_RLE_FRAME_BYTES = rle.maxEncodedSize(FRAME_PIXELS);
 var MAX_BATCH_RLE_BYTES = 72000;
+var REQUEST_TIMEOUT_MS = 15000;
 var RAINVIEWER_API = 'https://api.rainviewer.com/public/weather-maps.json';
 var DEFAULT_HEADERS = {
   'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
@@ -66,7 +67,7 @@ function xhr(url, responseType, timeoutMs, headers) {
 }
 
 function fetchJson(url) {
-  return xhr(url, 'text').then(function(text) {
+  return xhr(url, 'text', REQUEST_TIMEOUT_MS).then(function(text) {
     return JSON.parse(text);
   });
 }
@@ -86,6 +87,13 @@ function sendMessage(payload) {
 function reportStatus(message) {
   return sendMessage({
     STATUS_TEXT: message.slice(0, 63)
+  }).catch(function() {});
+}
+
+function reportRefreshFailure(message) {
+  return sendMessage({
+    STATUS_TEXT: message.slice(0, 63),
+    REFRESH_FAILED: 1
   }).catch(function() {});
 }
 
@@ -369,7 +377,7 @@ function refreshFrame(request) {
     console.log('Batch refresh complete');
   }).catch(function(error) {
     console.log('Refresh error: ' + error.message);
-    reportStatus(error.message);
+    return reportRefreshFailure(error.message);
   }).then(function() {
     refreshInFlight = false;
     if (queuedRequest) {

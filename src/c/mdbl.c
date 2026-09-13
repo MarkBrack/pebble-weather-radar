@@ -20,6 +20,7 @@
 #define TOUCH_HOLD_MS 1000
 #define TOUCH_MOVE_TOLERANCE 12
 #define BACKLIGHT_NOTICE_MS 1800
+#define REFRESH_STALL_TIMEOUT_MS 60000
 
 typedef struct {
 	uint8_t *data;
@@ -40,6 +41,7 @@ static AppTimer *s_refresh_timer;
 static AppTimer *s_animation_timer;
 static AppTimer *s_touch_hold_timer;
 static AppTimer *s_backlight_notice_timer;
+static AppTimer *s_refresh_stall_timer;
 static uint8_t *s_arena;
 static uint32_t s_arena_capacity;
 static uint32_t s_arena_used;
@@ -68,6 +70,33 @@ static const char *const s_loading_tips[] = {
 };
 
 static void schedule_animation(uint32_t delay_ms);
+static void set_status(const char *status);
+
+static void finish_refresh_loading(void)
+{
+	if (s_refresh_stall_timer) {
+		app_timer_cancel(s_refresh_stall_timer);
+		s_refresh_stall_timer = NULL;
+	}
+	s_loading_radar = false;
+}
+
+static void refresh_stall_timer_callback(void *context)
+{
+	(void)context;
+	s_refresh_stall_timer = NULL;
+	s_loading_radar = false;
+	set_status("Refresh timed out");
+}
+
+static void arm_refresh_stall_timer(void)
+{
+	if (s_refresh_stall_timer) {
+		app_timer_cancel(s_refresh_stall_timer);
+	}
+	s_refresh_stall_timer = app_timer_register(
+		REFRESH_STALL_TIMEOUT_MS, refresh_stall_timer_callback, NULL);
+}
 
 static const uint8_t s_radar_palette[] = {
 	0x00, 0xEF, 0xCB, 0xC6, 0xFC, 0xF8, 0xE0
@@ -357,6 +386,7 @@ static void receive_chunk(
 		else {
 			s_background_ready = true;
 			s_loading_radar = true;
+			arm_refresh_stall_timer();
 			layer_mark_dirty(s_layer);
 		}
 		s_receive.data = NULL;
@@ -383,6 +413,7 @@ static void begin_radar(DictionaryIterator *iterator)
 	s_receive.radar_index = (int8_t)index;
 	s_radar[index].timestamp = (time_t)timestamp;
 	s_loading_radar = true;
+	arm_refresh_stall_timer();
 	set_status("Receiving radar...");
 }
 
@@ -393,22 +424,32 @@ static void inbox_received(DictionaryIterator *iterator, void *context)
 
 	if (status && status->type == TUPLE_CSTRING) {
 		set_status(status->value->cstring);
+		if (s_refresh_stall_timer) {
+			arm_refresh_stall_timer();
+		}
 	}
-	if (dict_find(iterator, MESSAGE_KEY_BG_TOTAL_BYTES)) {
+	if (dict_find(iterator, MESSAGE_KEY_REFRESH_FAILED)) {
+		finish_refresh_loading();
+		layer_mark_dirty(s_layer);
+	}
+	else if (dict_find(iterator, MESSAGE_KEY_BG_TOTAL_BYTES)) {
+		arm_refresh_stall_timer();
 		begin_background(iterator);
 	}
 	else if (dict_find(iterator, MESSAGE_KEY_BG_CHUNK)) {
+		arm_refresh_stall_timer();
 		receive_chunk(iterator, MESSAGE_KEY_BG_OFFSET, MESSAGE_KEY_BG_CHUNK);
 	}
 	else if (dict_find(iterator, MESSAGE_KEY_RADAR_TOTAL_BYTES)) {
 		begin_radar(iterator);
 	}
 	else if (dict_find(iterator, MESSAGE_KEY_RADAR_CHUNK)) {
+		arm_refresh_stall_timer();
 		receive_chunk(iterator, MESSAGE_KEY_RADAR_OFFSET, MESSAGE_KEY_RADAR_CHUNK);
 	}
 	else if (dict_find(iterator, MESSAGE_KEY_RADAR_BATCH_DONE)) {
 		Tuple *has_rain = dict_find(iterator, MESSAGE_KEY_HAS_RAIN);
-		s_loading_radar = false;
+		finish_refresh_loading();
 		s_no_rain = has_rain && has_rain->value->uint32 == 0;
 		s_current_frame = s_no_rain || s_radar_count == 0
 			? 0
@@ -444,8 +485,19 @@ static void request_refresh(void)
 	}
 	else {
 		s_loading_radar = true;
+		arm_refresh_stall_timer();
 		set_status("Requesting radar...");
 	}
+}
+
+static void outbox_failed(
+	DictionaryIterator *iterator, AppMessageResult reason, void *context)
+{
+	(void)iterator;
+	(void)reason;
+	(void)context;
+	finish_refresh_loading();
+	set_status("Phone unavailable");
 }
 
 static void refresh_timer_callback(void *context)
@@ -610,6 +662,7 @@ static void init(void)
 	touch_service_subscribe(touch_handler, NULL);
 
 	app_message_register_inbox_received(inbox_received);
+	app_message_register_outbox_failed(outbox_failed);
 	app_message_open(512, 128);
 	request_refresh();
 	s_refresh_timer = app_timer_register(240000, refresh_timer_callback, NULL);
@@ -627,6 +680,7 @@ static void deinit(void)
 	if (s_backlight_notice_timer) {
 		app_timer_cancel(s_backlight_notice_timer);
 	}
+	finish_refresh_loading();
 	light_enable(false);
 	touch_service_unsubscribe();
 	app_message_deregister_callbacks();

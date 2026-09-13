@@ -1,7 +1,7 @@
 {
   "name": "rain-radar",
   "author": "Mark Brackenborough",
-  "version": "4.4.0",
+  "version": "4.4.1",
   "keywords": ["pebble-app"],
   "private": true,
   "scripts": {
@@ -41,6 +41,7 @@
       "HAS_RAIN",
       "RLE_BUDGET_BYTES",
       "STATUS_TEXT",
+      "REFRESH_FAILED",
       "MANUAL_LOCATION",
       "MANUAL_LATITUDE",
       "MANUAL_LONGITUDE"
