@@ -25,9 +25,12 @@ come from the persistent Docker volume. `X-Tile-Cache` reports `MISS` or `HIT`.
 For the small Ada deployment, `compose.yaml` binds the container only to
 `127.0.0.1:8081`. Tailscale Funnel exposes only
 `https://ada.tailadb379.ts.net:8443/weather-radar`; the existing Ada site stays
-Tailnet-only on Tailscale Serve port 443. Run `deploy.sh` to create a private
-`.env` token on first use and start or update the container. The token is
-retained across redeploys.
+Tailnet-only on Tailscale Serve port 443. The metrics dashboard has a separate
+loopback-only listener on `127.0.0.1:8082`; `deploy.sh` mounts it at
+`https://ada.tailadb379.ts.net/weather-radar-dashboard/` with Tailscale Serve.
+It is never routed through the public Funnel listener. Run `deploy.sh` to create
+a private `.env` token on first use and start or update the container. The token
+is retained across redeploys.
 
 To run without Docker:
 
@@ -87,6 +90,9 @@ Configuration:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8080` | HTTP listen port |
+| `ADMIN_PORT` | unset | Separate metrics dashboard listener; disabled when unset |
+| `ADMIN_HOST` | `127.0.0.1` | Metrics dashboard bind address |
+| `DASHBOARD_BASE_PATH` | `/weather-radar-dashboard` | Accepted Tailnet Serve mount path |
 | `CACHE_DIR` | `.cache/tiles` | Rendered PNG cache |
 | `OSM_VECTOR_TILE_URL` | official Shortbread v1 template | Configurable MVT source |
 | `OSM_USER_AGENT` | project name and contact email | Honest upstream identification |
@@ -109,6 +115,19 @@ snapshot without printing the monitoring token:
 ```bash
 tailscale ssh mark@ada /home/mark/apps/pebble-weather-radar-tile-server/show-metrics.sh
 ```
+
+## Tailnet-only metrics dashboard
+
+The dashboard shows live request totals, daily cache hits and misses, cache-hit
+rate, render errors, and a privacy-reduced world map of distinct cached viewport
+centres. Location cells are four degrees wide and describe cache presence, not
+request frequency or unique users.
+
+The dashboard is deliberately absent from the public tile listener. Docker
+publishes its admin port only on host loopback, and Tailscale Serve exposes that
+port on HTTPS 443 inside the Tailnet. The public Funnel remains isolated on
+HTTPS 8443. `deploy.sh` checks that the dashboard returns HTTP 200 on port 8082
+and HTTP 404 through the authenticated public listener before updating Serve.
 
 ## Rendering and cache flow
 

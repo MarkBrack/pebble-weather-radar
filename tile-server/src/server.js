@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { tokenMatches } from './auth.js';
+import { startDashboardServer } from './dashboard-server.js';
 import { RequestMetrics } from './metrics.js';
 import { TileService, etagFor, parseTileCoordinates } from './tile-service.js';
 import { ViewportService } from './viewport.js';
@@ -10,6 +11,14 @@ const metricsToken = process.env.METRICS_TOKEN || null;
 const service = new TileService({ cacheDir: process.env.CACHE_DIR });
 const viewportService = new ViewportService(service);
 const metrics = new RequestMetrics({ filePath: `${service.cacheDir}/request-metrics.json` });
+
+startDashboardServer({
+  metrics,
+  cacheDir: service.cacheDir,
+  port: process.env.ADMIN_PORT,
+  host: process.env.ADMIN_HOST,
+  basePath: process.env.DASHBOARD_BASE_PATH || '/weather-radar-dashboard'
+});
 
 function sendJson(response, status, payload) {
   const body = Buffer.from(JSON.stringify(payload));
