@@ -1,5 +1,6 @@
 #include <pebble.h>
 #include "message_keys.auto.h"
+#include "compass-indicator.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -66,7 +67,8 @@ static char s_backlight_notice[32];
 static const char *const s_loading_tips[] = {
 	"Tip: Hold the screen to keep the backlight on",
 	"Tip: Press Select to switch Standard/Wide view",
-	"Tip: Use Up/Down to browse radar history"
+	"Tip: Use Up/Down to browse radar history",
+	"Tip: Move your wrist to calibrate the compass"
 };
 
 static void schedule_animation(uint32_t delay_ms);
@@ -657,6 +659,7 @@ static void init(void)
 	s_layer = layer_create(GRect(0, 0, FRAME_WIDTH, FRAME_HEIGHT));
 	layer_set_update_proc(s_layer, layer_update);
 	layer_add_child(window_get_root_layer(s_window), s_layer);
+	compass_indicator_init(window_get_root_layer(s_window));
 	window_set_click_config_provider(s_window, click_config_provider);
 	window_stack_push(s_window, true);
 	touch_service_subscribe(touch_handler, NULL);
@@ -684,6 +687,7 @@ static void deinit(void)
 	light_enable(false);
 	touch_service_unsubscribe();
 	app_message_deregister_callbacks();
+	compass_indicator_deinit();
 	layer_destroy(s_layer);
 	window_destroy(s_window);
 	free(s_arena);

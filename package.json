@@ -1,10 +1,13 @@
 {
   "name": "rain-radar",
   "author": "Mark Brackenborough",
-  "version": "4.4.1",
-  "keywords": ["pebble-app"],
+  "version": "4.5.0",
+  "keywords": [
+    "pebble-app"
+  ],
   "private": true,
   "scripts": {
+    "test:compass": "node scripts/test-compass.js",
     "test": "node scripts/test-rle.js && node scripts/test-render.js && node scripts/test-tile-source.js",
     "build:watch": "powershell -ExecutionPolicy Bypass -File scripts/build-watch.ps1"
   },
@@ -17,8 +20,13 @@
     "projectType": "native",
     "sdkVersion": "3",
     "enableMultiJS": true,
-    "targetPlatforms": ["emery"],
-    "capabilities": ["location", "configurable"],
+    "targetPlatforms": [
+      "emery"
+    ],
+    "capabilities": [
+      "location",
+      "configurable"
+    ],
     "watchapp": {
       "watchface": false
     },

@@ -19,6 +19,15 @@ A rain radar app for the **Pebble Time 2 (Emery)** smartwatch. It displays a liv
 - **Backlight lock** — hold the screen for one second to keep the backlight on; hold again to return to automatic control
 - **Loading tips** — rotating control hints are shown while radar data loads
 
+## Compass
+
+The top-left compass points to magnetic north relative to your wrist; the map
+and radar stay north-up. A fixed N sits above a black arrow that rotates around
+its centre, directly over the map without a background or ring. `...` means no valid heading yet
+(move your wrist in different directions), and `?` means unavailable.
+Updates are limited to twice per second with an 8-degree movement threshold.
+See [the private device test checklist](docs/compass-test-plan.md) before release.
+
 ## Controls
 
 - **Up / Down:** Browse radar history
